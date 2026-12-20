@@ -1,6 +1,7 @@
 package com.example.myaiwallpaper
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -48,34 +49,57 @@ class NotificationReaderService : NotificationListenerService() {
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var tts: TextToSpeech
     private lateinit var apiKeyInput: EditText
+    private lateinit var modelSpinner: Spinner
     private lateinit var statusText: TextView
+
+    private val models = arrayOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash",
+        "gemini-3.1-flash-lite",
+        "gemini-4-hydrogen"
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1)
         tts = TextToSpeech(this, this)
 
+        val prefs = getSharedPreferences("AIWallpaperPrefs", Context.MODE_PRIVATE)
+        val savedKey = prefs.getString("api_key", "") ?: ""
+
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 40, 40, 40)
         }
 
-        apiKeyInput = EditText(this).apply { hint = "Yahan apni Gemini API Key paste karein" }
+        apiKeyInput = EditText(this).apply {
+            hint = "Yahan apni Gemini API Key paste karein"
+            setText(savedKey)
+        }
+
+        modelSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, models)
+        }
+
         val permBtn = Button(this).apply {
             text = "1. Notification Permission On Karein"
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         }
         val talkBtn = Button(this).apply {
             text = "2. Mic Dabayein aur Poochein (Aaj kya message aaya?)"
-            setOnClickListener { startVoiceInput() }
+            setOnClickListener {
+                prefs.edit().putString("api_key", apiKeyInput.text.toString().trim()).apply()
+                startVoiceInput()
+            }
         }
         statusText = TextView(this).apply {
-            text = "Taiyar! Pehle API key daalein aur permission on karein."
+            text = "Taiyar! Model chunein aur Mic dabakar poochein."
             textSize = 16f
             setPadding(0, 30, 0, 0)
         }
 
         layout.addView(apiKeyInput)
+        layout.addView(modelSpinner)
         layout.addView(permBtn)
         layout.addView(talkBtn)
         layout.addView(statusText)
@@ -101,6 +125,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun askGemini(userQuery: String) {
         val apiKey = apiKeyInput.text.toString().trim()
+        val selectedModel = modelSpinner.selectedItem.toString()
+
         if (apiKey.isEmpty()) {
             statusText.text = "Pehle upar Gemini API Key daalein!"
             return
@@ -113,9 +139,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val scheme = "https" + "://"
-val host = "generativelanguage" + ".googleapis.com"
-val path = "/v1beta/models/gemini-4-hydrogen:generateContent?key=$apiKey"
-val url = URL(scheme + host + path)
+                val host = "generativelanguage" + ".googleapis.com"
+                val path = "/v1beta/models/$selectedModel:generateContent?key=$apiKey"
+                val url = URL(scheme + host + path)
+
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
@@ -125,7 +152,17 @@ val url = URL(scheme + host + path)
                     JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
                 ))
                 conn.outputStream.write(body.toString().toByteArray())
-                val response = conn.inputStream.bufferedReader().readText()
+
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val response = stream.bufferedReader().readText()
+
+                if (code !in 200..299) {
+                    val errMsg = JSONObject(response).optJSONObject("error")?.optString("message") ?: response
+                    withContext(Dispatchers.Main) { statusText.text = "API Error ($code): $errMsg" }
+                    return@launch
+                }
+
                 val reply = JSONObject(response).getJSONArray("candidates").getJSONObject(0)
                     .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
 
