@@ -15,7 +15,9 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.service.wallpaper.WallpaperService
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.text.InputType
 import android.view.MotionEvent
@@ -62,12 +64,10 @@ class NotificationReaderService : NotificationListenerService() {
     }
 }
 
-class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
-    private lateinit var tts: TextToSpeech
+class MainActivity : AppCompatActivity() {
     private lateinit var apiKeyInput: EditText
     private lateinit var secretCodeInput: EditText
     private lateinit var modelSpinner: Spinner
-    private lateinit var statusText: TextView
     private var isKeyVisible = false
 
     private val models = arrayOf(
@@ -80,7 +80,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-        tts = TextToSpeech(this, this)
 
         val prefs = getSharedPreferences("AIWallpaperPrefs", Context.MODE_PRIVATE)
         val savedKey = prefs.getString("api_key", "") ?: ""
@@ -172,9 +171,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
-        statusText = TextView(this).apply {
-            text = "Tip: Wallpaper set karne ke baad Home Screen par Chuhe par Double-Tap karein!"
-            textSize = 15f
+        val tipText = TextView(this).apply {
+            text = "Vivo Tip: Battery -> Background power mein 'Don't restrict' par rakhein."
+            textSize = 14f
             setPadding(0, 25, 0, 0)
         }
 
@@ -187,7 +186,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         layout.addView(permBtn)
         layout.addView(wallpaperBtn)
         layout.addView(lockTestBtn)
-        layout.addView(statusText)
+        layout.addView(tipText)
         scroll.addView(layout)
         setContentView(scroll)
     }
@@ -195,152 +194,50 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun showApiKeyTutorial() {
         val steps = """
             Apni Free Gemini API Key 2 minute mein banayein:
-            
-            1. Neeche 'Open Google AI Studio' button par tap karein.
-            2. Apne Gmail account se Login karein.
-            3. 'Get API Key' -> 'Create API Key' par tap karein.
-            4. Key copy karke yahan app mein paste karein (aapki key sirf aapke phone mein safe rahegi).
+            1. Neeche 'Open Google AI Studio' par tap karein.
+            2. Gmail se Login karein aur 'Create API Key' dabayein.
+            3. Key copy karke yahan app mein paste karein.
         """.trimIndent()
 
         AlertDialog.Builder(this)
             .setTitle("Free API Key Kaise Banayein?")
             .setMessage(steps)
             .setPositiveButton("Open Google AI Studio") { _, _ ->
-                val url = "https" + "://" + "https://google.com"
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                val host = "aistudio" + ".google.com"
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://$host")))
             }
             .setNegativeButton("Band Karein", null)
             .show()
     }
-
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) tts.language = Locale("hi", "IN")
-    }
 }
 
-class VoiceSpeechActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
-    private lateinit var tts: TextToSpeech
-    private var isTtsReady = false
-    private var pendingSpeech: String? = null
-
+class VoiceSpeechActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        finish()
+    }
+}
+class CyberMouseWallpaperService : WallpaperService(), TextToSpeech.OnInitListener {
+    private lateinit var tts: TextToSpeech
+    private var isTtsReady = false
+
+    override fun onCreate() {
+        super.onCreate()
         tts = TextToSpeech(this, this)
-        AppState.isListening = true
-        AppState.statusBubble = "Sun raha hoon..."
-
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-        }
-        try {
-            startActivityForResult(intent, 200)
-        } catch (e: Exception) {
-            AppState.isListening = false
-            finish()
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        AppState.isListening = false
-        if (requestCode == 200 && resultCode == RESULT_OK) {
-            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.get(0) ?: ""
-            val prefs = getSharedPreferences("AIWallpaperPrefs", Context.MODE_PRIVATE)
-            val secretCode = prefs.getString("voice_code", "sivaji") ?: "sivaji"
-
-            if (AppState.isLocked) {
-                if (spoken.lowercase().contains(secretCode)) {
-                    AppState.isLocked = false
-                    speakAndFinish("Welcome Boss! System unlocked.")
-                } else {
-                    speakAndFinish("Galat code! Dobara try karein.")
-                }
-                return
-            }
-
-            AppState.statusBubble = "Soch raha hoon..."
-            askGemini(spoken, prefs)
-        } else {
-            AppState.statusBubble = "Double-tap karke baat karein!"
-            finish()
-        }
-    }
-
-    private fun askGemini(userQuery: String, prefs: android.content.SharedPreferences) {
-        val apiKey = prefs.getString("api_key", "") ?: ""
-        val model = prefs.getString("model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
-
-        if (apiKey.isEmpty()) {
-            speakAndFinish("Pehle app khol kar apni API key save karein Boss!")
-            return
-        }
-
-        val notifs = if (AppState.messages.isEmpty()) "Abhi tak koi naya notification nahi aaya hai."
-                     else AppState.messages.joinToString("\n")
-        val prompt = "Tum Sivaji the Boss style ke smart AI Mouse assistant ho. User ke aaj ke notifications:\n$notifs\n\nUser ne poochha: '$userQuery'. Chhota aur smart jawab Hindi/Hinglish mein do."
-
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val scheme = "https" + "://"
-                val host = "generativelanguage" + ".googleapis.com"
-                val path = "/v1beta/models/$model:generateContent?key=$apiKey"
-                val url = URL(scheme + host + path)
-
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    setRequestProperty("Content-Type", "application/json")
-                    doOutput = true
-                }
-                val body = JSONObject().put("contents", JSONArray().put(
-                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-                ))
-                conn.outputStream.write(body.toString().toByteArray())
-
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val response = stream.bufferedReader().readText()
-
-                if (code !in 200..299) {
-                    withContext(Dispatchers.Main) { speakAndFinish("API error aaya hai Boss, settings check karein.") }
-                    return@launch
-                }
-
-                val reply = JSONObject(response).getJSONArray("candidates").getJSONObject(0)
-                    .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
-
-                withContext(Dispatchers.Main) { speakAndFinish(reply) }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) { speakAndFinish("Internet check karein Boss.") }
-            }
-        }
-    }
-
-    private fun speakAndFinish(text: String) {
-        AppState.statusBubble = text.take(45) + if (text.length > 45) "..." else ""
-        AppState.isTalking = true
-        if (isTtsReady) {
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "utterance")
-        } else {
-            pendingSpeech = text
-        }
-        Handler(Looper.getMainLooper()).postDelayed({
-            AppState.isTalking = false
-            AppState.statusBubble = if (AppState.isLocked) "LOCKED! Code boliye..." else "Double-tap karke baat karein!"
-            finish()
-        }, (text.length * 75L).coerceIn(2500L, 12000L))
     }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts.language = Locale("hi", "IN")
             isTtsReady = true
-            pendingSpeech?.let { tts.speak(it, TextToSpeech.QUEUE_FLUSH, null, "utterance") }
         }
     }
-}
 
-class CyberMouseWallpaperService : WallpaperService() {
+    override fun onDestroy() {
+        tts.shutdown()
+        super.onDestroy()
+    }
+
     override fun onCreateEngine(): Engine = MouseEngine()
 
     inner class MouseEngine : Engine() {
@@ -348,6 +245,7 @@ class CyberMouseWallpaperService : WallpaperService() {
         private var visible = false
         private var frame = 0f
         private var lastTapTime = 0L
+        private var speechRecognizer: SpeechRecognizer? = null
 
         private val drawRunner = object : Runnable {
             override fun run() {
@@ -369,19 +267,135 @@ class CyberMouseWallpaperService : WallpaperService() {
             super.onSurfaceDestroyed(holder)
             visible = false
             handler.removeCallbacks(drawRunner)
+            speechRecognizer?.destroy()
         }
 
         override fun onTouchEvent(event: MotionEvent?) {
             if (event?.action == MotionEvent.ACTION_DOWN) {
                 val now = System.currentTimeMillis()
                 if (now - lastTapTime < 400) {
-                    val intent = Intent(this@CyberMouseWallpaperService, VoiceSpeechActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    startActivity(intent)
+                    startDirectListening()
                 }
                 lastTapTime = now
             }
+        }
+
+        private fun startDirectListening() {
+            handler.post {
+                try {
+                    speechRecognizer?.destroy()
+                    speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@CyberMouseWallpaperService)
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                    }
+                    speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            AppState.isListening = true
+                            AppState.statusBubble = "Boliye Boss, sun raha hoon..."
+                        }
+                        override fun onBeginningOfSpeech() {}
+                        override fun onRmsChanged(rmsdB: Float) {}
+                        override fun onBufferReceived(buffer: ByteArray?) {}
+                        override fun onEndOfSpeech() {
+                            AppState.isListening = false
+                            AppState.statusBubble = "Soch raha hoon..."
+                        }
+                        override fun onError(error: Int) {
+                            AppState.isListening = false
+                            AppState.statusBubble = "Dobara double-tap karke bolein"
+                        }
+                        override fun onResults(results: Bundle?) {
+                            AppState.isListening = false
+                            val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.get(0) ?: ""
+                            if (spoken.isNotBlank()) handleSpokenText(spoken)
+                        }
+                        override fun onPartialResults(partialResults: Bundle?) {}
+                        override fun onEvent(eventType: Int, params: Bundle?) {}
+                    })
+                    speechRecognizer?.startListening(intent)
+                } catch (e: Exception) {
+                    AppState.statusBubble = "Mic error: ${e.message}"
+                }
+            }
+        }
+
+        private fun handleSpokenText(spoken: String) {
+            val prefs = getSharedPreferences("AIWallpaperPrefs", Context.MODE_PRIVATE)
+            val secretCode = prefs.getString("voice_code", "sivaji") ?: "sivaji"
+
+            if (AppState.isLocked) {
+                if (spoken.lowercase().contains(secretCode)) {
+                    AppState.isLocked = false
+                    speakText("Welcome Boss! System unlocked.")
+                } else {
+                    speakText("Galat code! Dobara try karein.")
+                }
+                return
+            }
+            askGemini(spoken, prefs)
+        }
+
+        private fun askGemini(userQuery: String, prefs: android.content.SharedPreferences) {
+            val apiKey = prefs.getString("api_key", "") ?: ""
+            val model = prefs.getString("model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
+
+            if (apiKey.isEmpty()) {
+                speakText("Pehle app khol kar API key save karein Boss!")
+                return
+            }
+
+            val notifs = if (AppState.messages.isEmpty()) "Abhi tak koi naya notification nahi aaya hai."
+                         else AppState.messages.joinToString("\n")
+            val prompt = "Tum Sivaji the Boss style ke smart AI Mouse assistant ho. User ke aaj ke notifications:\n$notifs\n\nUser ne poochha: '$userQuery'. Chhota aur smart jawab Hindi/Hinglish mein do."
+
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val scheme = "https" + "://"
+                    val host = "generativelanguage" + ".googleapis.com"
+                    val path = "/v1beta/models/$model:generateContent?key=$apiKey"
+                    val url = URL(scheme + host + path)
+
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        setRequestProperty("Content-Type", "application/json")
+                        doOutput = true
+                    }
+                    val body = JSONObject().put("contents", JSONArray().put(
+                        JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                    ))
+                    conn.outputStream.write(body.toString().toByteArray())
+
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val response = stream.bufferedReader().readText()
+
+                    if (code !in 200..299) {
+                        val errMsg = JSONObject(response).optJSONObject("error")?.optString("message") ?: "Code $code"
+                        withContext(Dispatchers.Main) { AppState.statusBubble = "Err: ${errMsg.take(38)}" }
+                        return@launch
+                    }
+
+                    val reply = JSONObject(response).getJSONArray("candidates").getJSONObject(0)
+                        .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+
+                    withContext(Dispatchers.Main) { speakText(reply) }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) { AppState.statusBubble = "Net Err: ${e.message?.take(30)}" }
+                }
+            }
+        }
+
+        private fun speakText(text: String) {
+            AppState.statusBubble = text.take(42) + if (text.length > 42) "..." else ""
+            AppState.isTalking = true
+            if (isTtsReady) {
+                tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "utterance")
+            }
+            handler.postDelayed({
+                AppState.isTalking = false
+                AppState.statusBubble = if (AppState.isLocked) "LOCKED! Code boliye..." else "Double-tap karke baat karein!"
+            }, (text.length * 75L).coerceIn(2500L, 12000L))
         }
 
         private fun draw() {
@@ -416,46 +430,42 @@ class CyberMouseWallpaperService : WallpaperService() {
                     canvas.drawCircle(cx + 110f, cy - 110f - earWiggle, 65f, earPaint)
                     canvas.drawCircle(cx - 110f, cy - 110f + earWiggle, 38f, innerEarPaint)
                     canvas.drawCircle(cx + 110f, cy - 110f - earWiggle, 38f, innerEarPaint)
-
-                    val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(95, 108, 138) }
-                    canvas.drawCircle(cx, cy, 140f, headPaint)
-
-                    val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = if (AppState.isLocked) Color.RED else Color.CYAN
-                    }
-                    val blink = (sin(frame * 0.4f) > 0.96f) || AppState.isLocked
-                    if (blink) {
-                        eyePaint.strokeWidth = 8f
-                        canvas.drawLine(cx - 65f, cy - 20f, cx - 25f, cy - 20f, eyePaint)
-                        canvas.drawLine(cx + 25f, cy - 20f, cx + 65f, cy - 20f, eyePaint)
-                    } else {
-                        canvas.drawCircle(cx - 45f, cy - 20f, 18f, eyePaint)
-                        canvas.drawCircle(cx + 45f, cy - 20f, 18f, eyePaint)
-                    }
-
-                    val nosePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 100, 130) }
-                    canvas.drawCircle(cx, cy + 25f, 14f, nosePaint)
-
-                    val mouthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-                    if (AppState.isTalking) {
-                        val mouthOpen = (sin(frame * 4f) + 1f) * 14f + 4f
-                        canvas.drawOval(RectF(cx - 25f, cy + 50f, cx + 25f, cy + 50f + mouthOpen), mouthPaint)
-                    } else {
-                        mouthPaint.style = Paint.Style.STROKE
-                        mouthPaint.strokeWidth = 6f
-                        canvas.drawArc(RectF(cx - 30f, cy + 40f, cx + 30f, cy + 75f), 0f, 180f, false, mouthPaint)
-                    }
-
-                    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.WHITE
-                        textSize = 38f
-                        textAlign = Paint.Align.CENTER
-                    }
-                    canvas.drawText(AppState.statusBubble, cx, cy + 240f, textPaint)
-                }
-            } finally {
-                if (canvas != null) holder.unlockCanvasAndPost(canvas)
-            }
-        }
-    }
+val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(95, 108, 138) }
+canvas.drawCircle(cx, cy, 140f, headPaint)
+val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+color = if (AppState.isLocked) Color.RED else Color.CYAN
 }
+val blink = (sin(frame * 0.4f) > 0.96f) || AppState.isLocked
+if (blink) {
+eyePaint.strokeWidth = 8f
+canvas.drawLine(cx - 65f, cy - 20f, cx - 25f, cy - 20f, eyePaint)
+canvas.drawLine(cx + 25f, cy - 20f, cx + 65f, cy - 20f, eyePaint)
+} else {
+canvas.drawCircle(cx - 45f, cy - 20f, 18f, eyePaint)
+canvas.drawCircle(cx + 45f, cy - 20f, 18f, eyePaint)
+}
+val nosePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 100, 130) }
+canvas.drawCircle(cx, cy + 25f, 14f, nosePaint)
+val mouthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+if (AppState.isTalking) {
+val mouthOpen = (sin(frame * 4f) + 1f) * 14f + 4f
+canvas.drawOval(RectF(cx - 25f, cy + 50f, cx + 25f, cy + 50f + mouthOpen), mouthPaint)
+} else {
+mouthPaint.style = Paint.Style.STROKE
+mouthPaint.strokeWidth = 6f
+canvas.drawArc(RectF(cx - 30f, cy + 40f, cx + 30f, cy + 75f), 0f, 180f, false, mouthPaint)
+}
+val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+color = Color.WHITE
+textSize = 38f
+textAlign = Paint.Align.CENTER
+}
+canvas.drawText(AppState.statusBubble, cx, cy + 240f, textPaint)
+}
+} finally {
+if (canvas != null) holder.unlockCanvasAndPost(canvas)
+}
+}
+}
+}
+
