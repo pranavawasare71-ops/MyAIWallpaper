@@ -112,7 +112,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val url = URL("https://googleapis.com")
+                val scheme = "https" + "://"
+val host = "generativelanguage" + ".googleapis.com"
+val path = "/v1beta/models/gemini-4-hydrogen:generateContent?key=$apiKey"
+val url = URL(scheme + host + path)
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
